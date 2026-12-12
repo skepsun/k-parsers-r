@@ -53,8 +53,15 @@ jobs:
             echo "Validation or manual trigger detected, forcing rebuild."
           elif [ "$(cat deploy/upstream_commit.txt 2>/dev/null)" = "$UPSTREAM_COMMIT" ] \
             && [ "$(cat deploy/compat_ref.txt 2>/dev/null)" = "$API_REF" ]; then
-            echo "has_update=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            # A same-upstream legacy index gets one normal scheduled rebuild after catalog support lands.
+            # A transient download error should not republish an otherwise unchanged catalog.
+            curl -fsS --retry 3 --max-time 30 \
+              "https://raw.githubusercontent.com/${{ github.repository }}/repo/index.min.json" > deploy/index.min.json
+            if python3 ci-repo/ci/attach_source_catalog.py --check-deployed deploy/index.min.json; then
+              echo "has_update=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Deployed index has no source catalog; rebuilding once with catalog metadata."
           fi
 
           echo "has_update=true" >> "$GITHUB_OUTPUT"
@@ -92,6 +99,15 @@ jobs:
           echo "Verifying $JAR_FILE"
           python3 ci-repo/ci/verify_plugin.py "$JAR_FILE" upstream
 
+      - name: Export site catalog from the verified JAR
+        if: steps.check_update.outputs.has_update == 'true'
+        run: |
+          set -euo pipefail
+          JAR_FILE=$(find "$PWD/upstream/build/libs" -maxdepth 1 -name '*.jar' ! -name '*-contract.jar' -print -quit)
+          cd upstream
+          ./gradlew -I ../ci-repo/ci/source-catalog-classpath.gradle -PsourceCatalogClasspathFile="$RUNNER_TEMP/catalog.classpath" writeSourceCatalogClasspath --no-daemon
+          java -cp "$JAR_FILE:$(cat "$RUNNER_TEMP/catalog.classpath")" ../ci-repo/ci/ExportSourceCatalog.java org.koitharu.kotatsu.parsers.model.MangaParserSource > "$RUNNER_TEMP/catalog.tsv"
+
       - name: D8 Dex Engine Packaging
         if: steps.check_update.outputs.has_update == 'true'
         run: |
@@ -127,6 +143,7 @@ jobs:
             }
           ]
           EOF
+          python3 ../../../ci-repo/ci/attach_source_catalog.py ../../../deploy_new/index.min.json plugin.jar "$RUNNER_TEMP/catalog.tsv"
           echo "${{ env.UPSTREAM_COMMIT }}" > ../../../deploy_new/upstream_commit.txt
           echo "${{ env.API_REF }}" > ../../../deploy_new/compat_ref.txt
 
