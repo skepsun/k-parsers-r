@@ -27,15 +27,16 @@ PARSER_SOURCE = "org.koitharu.kotatsu.parsers.model.MangaParserSource"
 PARSER = "org.koitharu.kotatsu.parsers.MangaParser"
 FACTORY = "org.koitharu.kotatsu.parsers.MangaParserFactoryKt"
 MIN_SOURCES = 100
+REDO_TEXT_SOURCES = {"ANNAS_ARCHIVE", "LIBGEN", "ZLIBRARY", "CHIKARI_NOVELS", "NOVELARCHIVE", "NOVELPING"}
 
 
 def fail(message: str) -> "None":
     raise SystemExit(f"[verify] {message}")
 
 
-def javap(jar: Path, class_name: str) -> str:
+def javap(jar: Path, class_name: str, *flags: str) -> str:
     javap = Path(os.environ.get("JAVA_HOME", "")) / "bin/javap"
-    command = [str(javap) if javap.exists() else "javap", "-p", "-cp", str(jar), class_name]
+    command = [str(javap) if javap.exists() else "javap", "-p", *flags, "-cp", str(jar), class_name]
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
         fail(f"javap cannot read {class_name}: {result.stderr.strip()}")
@@ -79,6 +80,29 @@ def main() -> None:
         )
         if declared != entries:
             fail(f"{declared} parsers declare a source but the enum has {entries}; KSP dropped some")
+
+        # All six IDs and their effective NOVEL type must survive KSP. Older revisions
+        # predating the batch remain buildable.
+        source_ids = {
+            source_id
+            for path in sources.rglob("*.kt")
+            for source_id in re.findall(r'@MangaSourceParser\(\s*"([A-Z0-9_]+)"', path.read_text(encoding="utf-8"))
+        }
+        if REDO_TEXT_SOURCES & source_ids:
+            bytecode = javap(jar, PARSER_SOURCE, "-c").split("  static {};", 1)[-1]
+            initializers: dict[str, str] = {}
+            segment = []
+            for line in bytecode.splitlines():
+                segment.append(line)
+                match = re.search(r"\bputstatic\b.*// Field ([A-Z0-9_]+):", line)
+                if match:
+                    initializers[match.group(1)] = "\n".join(segment)
+                    segment.clear()
+            for source_id in sorted(REDO_TEXT_SOURCES):
+                if source_id not in source_ids or not re.search(
+                    r"\bgetstatic\b.*\bContentType\.NOVEL:", initializers.get(source_id, ""),
+                ):
+                    fail(f"text source {source_id} is missing or not compiled as NOVEL")
 
     get_source = re.search(r"public (?:abstract )?([\w.]+) getSource\(\);", javap(jar, PARSER))
     if not get_source or get_source.group(1) != MODEL_SOURCE:

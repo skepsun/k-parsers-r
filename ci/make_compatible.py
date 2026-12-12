@@ -146,6 +146,33 @@ def overlay_contract(root: Path, repo: str, sha: str, token: str | None) -> None
         log("contract", f"{len(missing)} files are client-only (nothing to overlay for them)")
 
 
+def adapt_book_annotations(root: Path) -> None:
+    """Lower upstream BOOK to NOVEL without changing the classic host ABI."""
+    sites = root / MAIN / PKG / "site"
+    book = re.compile(
+        r'(@MangaSourceParser\(\s*"([A-Z0-9_]+)"\s*,\s*"[^"\n]*"\s*,'
+        r'\s*"[^"\n]*"\s*,\s*ContentType\.)BOOK\b',
+    )
+    expected = {"ANNAS_ARCHIVE", "LIBGEN", "ZLIBRARY"}
+    ids = []
+    replacements = []
+    for path in sorted(sites.rglob("*.kt")):
+        source = path.read_text(encoding="utf-8")
+        updated = book.sub(r"\g<1>NOVEL", source)
+        if re.search(r"\bContentType\s*\.\s*BOOK\b", updated):
+            fail("text-sources", f"{path.relative_to(root)} has an unhandled BOOK reference")
+        if updated != source:
+            ids.extend(match.group(2) for match in book.finditer(source))
+            replacements.append((path, updated))
+    # Older upstream checkouts contain none of the new BOOK parsers.
+    if ids and (set(ids) != expected or len(ids) != len(expected)):
+        fail("text-sources", f"expected BOOK sources {sorted(expected)}, got {sorted(ids)}")
+    for path, updated in replacements:
+        path.write_text(updated, encoding="utf-8")
+    if ids:
+        log("text-sources", f"mapped BOOK to NOVEL for {', '.join(sorted(ids))}")
+
+
 def collapse_source_sets(root: Path) -> None:
     """One compilation for everything: the old pre-3432a85a layout."""
     contract, main = root / CONTRACT, root / MAIN
@@ -256,6 +283,7 @@ def main() -> None:
     log("api-ref", f"client parser api: {repo}@{sha[:8]}")
 
     overlay_contract(root, repo, sha, args.token)
+    adapt_book_annotations(root)
     collapse_source_sets(root)
     patch_build_script(root)
     install_compat_sources(root)
