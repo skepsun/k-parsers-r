@@ -92,6 +92,15 @@ jobs:
           echo "Verifying $JAR_FILE"
           python3 ci-repo/ci/verify_plugin.py "$JAR_FILE" upstream
 
+      - name: Export site catalog from the verified JAR
+        if: steps.check_update.outputs.has_update == 'true'
+        run: |
+          set -euo pipefail
+          JAR_FILE=$(find "$PWD/upstream/build/libs" -maxdepth 1 -name '*.jar' ! -name '*-contract.jar' -print -quit)
+          cd upstream
+          ./gradlew -I ../ci-repo/ci/source-catalog-classpath.gradle -PsourceCatalogClasspathFile="$RUNNER_TEMP/catalog.classpath" writeSourceCatalogClasspath --no-daemon
+          java -cp "$JAR_FILE:$(cat "$RUNNER_TEMP/catalog.classpath")" ../ci-repo/ci/ExportSourceCatalog.java org.koitharu.kotatsu.parsers.model.MangaParserSource > "$RUNNER_TEMP/catalog.tsv"
+
       - name: D8 Dex Engine Packaging
         if: steps.check_update.outputs.has_update == 'true'
         run: |
@@ -127,6 +136,7 @@ jobs:
             }
           ]
           EOF
+          python3 ../../../ci-repo/ci/attach_source_catalog.py ../../../deploy_new/index.min.json plugin.jar "$RUNNER_TEMP/catalog.tsv"
           echo "${{ env.UPSTREAM_COMMIT }}" > ../../../deploy_new/upstream_commit.txt
           echo "${{ env.API_REF }}" > ../../../deploy_new/compat_ref.txt
 
