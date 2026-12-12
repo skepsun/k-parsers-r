@@ -59,3 +59,14 @@ Kototoro-app/Kototoro <commit>
 Bump it whenever the client's `parser-api` changes — a stale pin either fails `verify_plugin.py` or
 shows up at runtime as `NoSuchMethodError`. A change to the pin alone is enough to trigger a
 rebuild (the delta check compares both the upstream commit and this pin).
+
+## Text sources and staging
+
+Upstream bundle v2 adds `BOOK`. The classic plugin maps the three known `BOOK` annotations to
+`NOVEL` before KSP, preserving their IDs and the host API pin. The JAR check verifies all six new
+text sources are present with the `NOVEL` enum value. Opening their chapters also requires the
+Kototoro text-payload adapter.
+
+Pull requests and manual builds from a non-main branch produce a `redo-parser-package` Actions
+artifact containing the manifest, provenance, and `apk/plugin.jar`. They never publish to
+`repo`. Only a successful build on `main` can reach the production publish job.

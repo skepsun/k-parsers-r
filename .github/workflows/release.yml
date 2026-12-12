@@ -4,28 +4,33 @@ on:
   schedule:
     - cron: '0 */6 * * *'
   workflow_dispatch:
+  pull_request:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: redo-plugin-release
+  group: redo-plugin-${{ github.event_name == 'pull_request' && github.ref || 'release' }}
   cancel-in-progress: false
 
 jobs:
   build:
+    outputs:
+      has_update: ${{ steps.check_update.outputs.has_update }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Build Tooling
         uses: actions/checkout@v4
         with:
           path: 'ci-repo'
+          persist-credentials: false
 
       - name: Checkout Upstream
         uses: actions/checkout@v4
         with:
           repository: 'Kotatsu-Redo/kotatsu-parsers-redo'
           path: 'upstream'
+          persist-credentials: false
 
       - name: Poll Upstream Delta
         id: check_update
@@ -44,8 +49,8 @@ jobs:
           curl -s -f "https://raw.githubusercontent.com/${{ github.repository }}/repo/upstream_commit.txt" > deploy/upstream_commit.txt || true
           curl -s -f "https://raw.githubusercontent.com/${{ github.repository }}/repo/compat_ref.txt" > deploy/compat_ref.txt || true
 
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "Manual trigger detected, forcing rebuild."
+          if [ "$GITHUB_EVENT_NAME" != "schedule" ]; then
+            echo "Validation or manual trigger detected, forcing rebuild."
           elif [ "$(cat deploy/upstream_commit.txt 2>/dev/null)" = "$UPSTREAM_COMMIT" ] \
             && [ "$(cat deploy/compat_ref.txt 2>/dev/null)" = "$API_REF" ]; then
             echo "has_update=false" >> "$GITHUB_OUTPUT"
@@ -125,8 +130,28 @@ jobs:
           echo "${{ env.UPSTREAM_COMMIT }}" > ../../../deploy_new/upstream_commit.txt
           echo "${{ env.API_REF }}" > ../../../deploy_new/compat_ref.txt
 
-      - name: Push to Repo Deploy Branch
+      - name: Upload checked plugin
         if: steps.check_update.outputs.has_update == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: redo-parser-package
+          path: deploy_new/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.build.outputs.has_update == 'true'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download verified package
+        uses: actions/download-artifact@v4
+        with:
+          name: redo-parser-package
+          path: deploy_new
+
+      - name: Push to Repo Deploy Branch
         uses: peaceiris/actions-gh-pages@v3
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
