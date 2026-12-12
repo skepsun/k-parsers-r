@@ -9,6 +9,20 @@ import sys
 TYPES = {"MANGA", "NOVEL", "VIDEO", "HENTAI_MANGA", "HENTAI_NOVEL", "HENTAI_VIDEO"}
 
 
+def catalog_present(index_path):
+    """Whether the deployed index has the metadata produced by this publisher."""
+    try:
+        entries = json.loads(pathlib.Path(index_path).read_text(encoding="utf-8"))
+        if not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict):
+            return False
+        entry = entries[0]
+        digest, sources = entry.get("sha256"), entry.get("sources")
+        return bool(isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
+                    and isinstance(sources, list) and sources)
+    except (OSError, ValueError):
+        return False
+
+
 def main(index_path, jar_path, exports_path):
     index = pathlib.Path(index_path)
     entries = json.loads(index.read_text(encoding="utf-8"))
@@ -36,4 +50,6 @@ def main(index_path, jar_path, exports_path):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--check-deployed":
+        sys.exit(0 if catalog_present(sys.argv[2]) else 1)
     main(*sys.argv[1:])

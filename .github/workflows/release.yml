@@ -53,8 +53,15 @@ jobs:
             echo "Validation or manual trigger detected, forcing rebuild."
           elif [ "$(cat deploy/upstream_commit.txt 2>/dev/null)" = "$UPSTREAM_COMMIT" ] \
             && [ "$(cat deploy/compat_ref.txt 2>/dev/null)" = "$API_REF" ]; then
-            echo "has_update=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            # A same-upstream legacy index gets one normal scheduled rebuild after catalog support lands.
+            # A transient download error should not republish an otherwise unchanged catalog.
+            curl -fsS --retry 3 --max-time 30 \
+              "https://raw.githubusercontent.com/${{ github.repository }}/repo/index.min.json" > deploy/index.min.json
+            if python3 ci-repo/ci/attach_source_catalog.py --check-deployed deploy/index.min.json; then
+              echo "has_update=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Deployed index has no source catalog; rebuilding once with catalog metadata."
           fi
 
           echo "has_update=true" >> "$GITHUB_OUTPUT"
