@@ -164,9 +164,17 @@ def adapt_book_annotations(root: Path) -> None:
         if updated != source:
             ids.extend(match.group(2) for match in book.finditer(source))
             replacements.append((path, updated))
-    # Older upstream checkouts contain none of the new BOOK parsers.
-    if ids and (set(ids) != expected or len(ids) != len(expected)):
-        fail("text-sources", f"expected BOOK sources {sorted(expected)}, got {sorted(ids)}")
+    # Older upstream checkouts contain none of the new BOOK parsers. Upstream keeps adding
+    # BOOK sources (WELIB came after the first three), so only the known ones are required;
+    # newcomers are lowered to NOVEL the same way and named in the log.
+    if ids:
+        if len(ids) != len(set(ids)):
+            fail("text-sources", f"duplicate BOOK source ids: {sorted(ids)}")
+        if not expected <= set(ids):
+            fail("text-sources", f"expected BOOK sources {sorted(expected)}, got {sorted(ids)}")
+        added = sorted(set(ids) - expected)
+        if added:
+            log("text-sources", f"new upstream BOOK sources: {', '.join(added)}")
     for path, updated in replacements:
         path.write_text(updated, encoding="utf-8")
     if ids:
